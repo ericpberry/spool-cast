@@ -9,6 +9,8 @@
 (() => {
   const NAMESPACE = "urn:x-cast:app.spool";
   const PREVIEW = new URLSearchParams(location.search).get("preview");
+  // Preview only: &at=SECONDS holds the clock at one moment (the TV scroll test).
+  const AT = PREVIEW && new URLSearchParams(location.search).get("at") != null ? Number(new URLSearchParams(location.search).get("at")) : null;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -20,7 +22,7 @@
     player.setMediaElement($("audio"));
   }
   /** Seconds into the playing post; in preview, a clock that loops. */
-  const now = () => (player ? player.getCurrentTimeSec() : ((Date.now() / 1000) % 12));
+  const now = () => (player ? player.getCurrentTimeSec() : AT != null ? AT : ((Date.now() / 1000) % 12));
 
   let post = null;     // the last post message
   let playingId = null; // the playlist item the TV is playing (D-113)
@@ -231,7 +233,9 @@
       if (current) {
         const box = $("text");
         const inner = box.firstChild;
-        const shift = Math.max(0, current.el.offsetTop - box.clientHeight * 0.3);
+        // By whole lines, so the top line is never cut in half under the byline (the Lab TV, run 2026-11-22-rc).
+        const lh = parseFloat(getComputedStyle(box).lineHeight) || 1;
+        const shift = lh * Math.max(0, Math.floor((current.el.offsetTop - box.clientHeight * 0.3) / lh));
         if (inner) inner.style.transform = `translateY(${-shift}px)`;
       }
     }
@@ -455,6 +459,12 @@
       glossary: [{ short: "PBS", long: "Judge Patti B. Saris", inPost: true }, { short: "DM", long: "Dan Mitchell", inPost: true }, { short: "KS", long: "Kate Smith", inPost: true },
         { short: "CLR", long: "Cultural Landscape Report" }, { short: "DOI", long: "Dept of Interior" }, { short: "ICE", long: "Immigration and Customs Enforcement" }],
     };
+    if (params.get("long") === "1") {
+      // A long post (the TV scroll test): ten sentences, so a later one needs the text moved up.
+      const ss = Array.from({ length: 10 }, (_, i) => `Sentence ${i + 1} of a long courtroom post runs on for a while, so that it wraps across the column.`);
+      const t = ss.join(" ");
+      Object.assign(base, { text: t, sentences: sentences(t, ss) });
+    }
     const photoText = "Sketch from the courtroom: Gorsuch leaning in during the Solicitor General's rebuttal.";
     const photo = Object.assign({}, base, {
       text: photoText, legend: [], note: null,
