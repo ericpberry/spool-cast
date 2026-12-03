@@ -4,4 +4,4 @@ The Cast receiver page for Live Threads, an Android app by Vedi Apps that reads 
 aloud. When Live Threads casts to a TV, the TV loads this page; the phone sends it each post and plays
 the audio from the phone over the home network. Nothing else is stored or fetched here.
 
-Published from the app's source (commit 6451baf); changes made here are overwritten.
+Published from the app's source (commit b4f6edb); changes made here are overwritten.
