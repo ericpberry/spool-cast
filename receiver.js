@@ -1,33 +1,30 @@
-// Live Threads' Cast receiver (D-107, D-112, D-159). Plays each post's audio from the phone and draws the thread the
-// way the app would. The phone sends messages on the app's channel (shapes in core/cast/TvMessages.kt):
-//   post     the post that's starting: text, sentence timings, headline, note, up next, behind live,
-//            the thread glossary, photos/link/quote, text scale, and whether it opens with the catch-up summary
-//   status   new posts arrived: total and behind live
+// Live Threads' Cast receiver (D-107, D-112, D-159), on the family's TV page kit (kit/kit.js: the Cast start, the
+// last-sender ask, the finish hold, the keys, touch, the stage, the heartbeat and phone lost, the 5-minute rest).
+// Plays each post's audio from the phone and draws the thread the way the app would. The phone sends messages on the
+// app's channel (shapes in core/cast/TvMessages.kt):
+//   post     the post that's starting: text, sentence timings (with each sentence's words [{start, end, from, to}]),
+//            headline, note, up next, behind live, the thread glossary, photos/link/quote, text scale, the speed, the
+//            "Underline the spoken word" switch, and whether it opens with the catch-up summary
+//   status   new posts arrived: total and behind live (and the speed, when it changed)
 //   caughtUp at the live edge, waiting for the next post: where things stand, the latest post, another live thread
 //   end      a finished thread, with the listener's live threads to play next
-// and the page asks the phone for "play" (a thread from the end board), "next", "previous", "toggle".
+// and the kit's envelope: hello {v, tvName}, ping and pong both ways. The page asks the phone for "post", "next",
+// "previous", "toggle", "play" (a thread from the end board) and "ended". ES2017 only (old Cast firmware).
 (() => {
   const NAMESPACE = "urn:x-cast:app.spool";
-  const PREVIEW = new URLSearchParams(location.search).get("preview");
-  // Preview only: &at=SECONDS holds the clock at one moment (the TV scroll test).
-  const AT = PREVIEW && new URLSearchParams(location.search).get("at") != null ? Number(new URLSearchParams(location.search).get("at")) : null;
+  const params = new URLSearchParams(location.search);
+  const PREVIEW = params.get("preview");
+  // Preview only: &at=SECONDS holds the clock at one moment (the TV scroll test, the renders).
+  const AT = PREVIEW && params.get("at") != null ? Number(params.get("at")) : null;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-  let context = null;
-  let player = null;
-  if (!PREVIEW) {
-    context = cast.framework.CastReceiverContext.getInstance();
-    player = context.getPlayerManager();
-    player.setMediaElement($("audio"));
-  }
+  let kit = null;
   /** Seconds into the playing post; in preview, a clock that loops. */
-  const now = () => (player ? player.getCurrentTimeSec() : AT != null ? AT : ((Date.now() / 1000) % 12));
+  const now = () => (kit && kit.player ? kit.time() : AT != null ? AT : ((Date.now() / 1000) % 12));
 
   let post = null;     // the last post message
-  let playingId = null; // the playlist item the TV is playing (D-113)
-  let endedFor = null;  // the item whose finish was already reported
-  let spans = [];      // [{ el, start, end }] for the post's sentences
+  let spans = [];      // the kit's sentence spans for the post: [{ el, start, end, words }]
   let points = [];     // [{ el, start, end }] for the catch-up summary
   let firstSourced = 0;
   let endCards = [];
@@ -41,24 +38,16 @@
 
   function show(name) {
     screen = name;
-    for (const id of ["idle", "post", "caught", "end"]) $(id).hidden = id !== name;
+    for (const id of ["idle", "post", "caught", "end", "starting"]) $(id).hidden = id !== name;
   }
 
-  // D-120: the phone is the sender that last spoke on the app's channel. The page answers only it, so
-  // another device that joins the session doesn't hear what's playing; until the phone has spoken
-  // (or if it's gone), every sender.
-  let phone = null;
-  function ask(type, extra) {
-    const msg = Object.assign({ type }, extra || {});
-    if (!context) return console.log("ask", msg);
-    const to = phone && context.getSenders().some((s) => s.id === phone) ? phone : undefined;
-    context.sendCustomMessage(NAMESPACE, to, msg);
-  }
+  function ask(type, extra) { return kit ? kit.ask(type, extra) : console.log("ask", type, extra); }
 
   // ---- post ------------------------------------------------------------------------------
 
   function renderPost(m) {
-    if (playingId && m.id && m.id !== playingId) return; // a late message for a post that's no longer playing (D-113)
+    const playing = kit && kit.playingId();
+    if (playing && m.id && m.id !== playing) return; // a late message for a post that's no longer playing (D-113)
     starting = null;
     post = m;
     still(m);
@@ -66,27 +55,20 @@
     $("headline").textContent = m.headline || "";
     meta(m.index, m.total);
     $("live").hidden = !m.live;
+    if (kit) kit.setSpeed(m.speed);
 
-    // The text, one span per sentence voiced from it.
+    // The text: one span per sentence voiced from it, a span per word in it (ui-highlight-word-underline).
     const text = m.text || "";
-    const inner = el("div", "inner");
-    const sourced = (m.sentences || []).filter((s) => s.from != null && s.to != null).sort((a, b) => a.from - b.from);
-    spans = [];
-    let at = 0;
-    for (const s of sourced) {
-      if (s.from < at) continue;
-      if (s.from > at) inner.append(el("span", "plain", text.slice(at, s.from)));
-      const span = el("span", "s", text.slice(s.from, s.to));
-      inner.append(span);
-      spans.push({ el: span, start: s.start, end: s.end });
-      at = s.to;
-    }
-    if (at < text.length) inner.append(el("span", "plain", text.slice(at)));
-    $("text").replaceChildren(inner);
+    const sourced = (m.sentences || []).filter((s) => s.from != null && s.to != null);
+    const built = VediKit.spokenText(text, sourced);
+    spans = built.spans;
+    $("text").replaceChildren(built.el);
     $("text").classList.toggle("small", text.length > 420);
+    // The phone's switch "Underline the spoken word" (on unless it says off); off, a line under the sentence.
+    $("text").classList.toggle("vk-word-mode", m.underline !== false);
 
     // The catch-up summary: the spoken sentences before the post's own.
-    firstSourced = sourced.length ? Math.min(...sourced.map((s) => s.start)) : Infinity;
+    firstSourced = sourced.length ? Math.min.apply(null, sourced.map((s) => s.start)) : Infinity;
     points = [];
     const list = $("points");
     list.replaceChildren();
@@ -197,7 +179,6 @@
     $("stand").hidden = !b.textContent && $("note").hidden;
   }
 
-
   function renderBar(bar, index, total) {
     bar.replaceChildren();
     const ticks = Math.min(total, 24);
@@ -213,7 +194,7 @@
     toast.timer = setTimeout(() => { t.hidden = true; }, 5000);
   }
 
-  // Each frame: the summary point or sentence being read, those already said, and keep it in view.
+  // Each frame: the summary point or sentence being read (and in it the word), those already said, and keep it in view.
   function tick() {
     if (screen === "post" && post) {
       const ms = now() * 1000;
@@ -221,13 +202,7 @@
       $("summary").hidden = !inSummary;
       $("content").hidden = inSummary;
       for (const p of points) { p.el.classList.toggle("now", ms >= p.start && ms < p.end + 200); p.el.classList.toggle("said", ms >= p.end + 200); }
-      let current = null;
-      for (const s of spans) {
-        const isNow = ms >= s.start && ms < s.end + 200;
-        s.el.classList.toggle("now", isNow);
-        s.el.classList.toggle("said", ms >= s.end + 200);
-        if (isNow) current = s;
-      }
+      const current = VediKit.markSpoken(spans, ms);
       for (const e of embeds) e.el.classList.remove("now");
       for (const e of embeds) if (ms >= e.start && ms < e.end + 200) e.el.classList.add("now");
       if (current) {
@@ -241,7 +216,6 @@
     }
     requestAnimationFrame(tick);
   }
-  requestAnimationFrame(tick);
 
   // ---- caught up and end ---------------------------------------------------------------------
 
@@ -278,7 +252,7 @@
     if (m.total) renderBar($("caughtBar"), m.total - 1, m.total);
     updateCaught();
     show("caught");
-    box.firstChild?.focus(); // OK presses it (D-116)
+    if (box.firstChild) box.firstChild.focus(); // OK presses it (D-116)
   }
   function updateCaught() {
     if (!caught) return;
@@ -301,6 +275,8 @@
     starting = null;
     show("end");
     drawCards(); // focuses the selected card (D-116)
+    // ui-tv-end: the board's words stay, but a still screen doesn't sit on the TV for hours: idle after 5 minutes.
+    if (kit) kit.restAfter("end");
   }
   /**
    * D-115: OK (or a tap) on the end board. The phone has to load the thread and voice its first post
@@ -313,6 +289,7 @@
     starting = t.root;
     const from = screen;
     const was = caught;
+    if (kit) kit.cancelRest();
     $("caughtLabel").textContent = "Starting";
     $("caughtTitle").textContent = t.headline;
     $("caughtText").textContent = `${t.author} · voicing the first post…`;
@@ -326,7 +303,8 @@
     startThread.timer = setTimeout(() => {
       if (!starting || screen !== "caught") return;
       starting = null;
-      if (from === "caught" && was) renderCaught(was); else show("end");
+      if (from === "caught" && was) renderCaught(was);
+      else { show("end"); drawCards(); if (kit) kit.restAfter("end"); }
     }, 30000);
   }
 
@@ -338,45 +316,49 @@
     endCards.forEach((t, i) => {
       const c = el("button", "tc" + (i === selected ? " sel" : ""));
       c.type = "button";
-      c.addEventListener("focus", () => { if (selected !== i) { selected = i; for (const [j, b] of [...box.children].entries()) b.classList.toggle("sel", j === i); } });
+      c.addEventListener("focus", () => { if (selected !== i) { selected = i; Array.prototype.forEach.call(box.children, (b, j) => b.classList.toggle("sel", j === i)); } });
       c.append(el("div", "s" + (t.live ? " islive" : ""), t.live ? "● LIVE" : t.status.toUpperCase()), el("div", "t", t.headline), el("div", "w", `${t.author} · ${t.posts} posts`));
       c.addEventListener("click", () => startThread(t));
       box.append(c);
     });
-    if (screen === "end" || !$("end").hidden) box.children[selected]?.focus();
+    if ((screen === "end" || !$("end").hidden) && box.children[selected]) box.children[selected].focus();
   }
 
-  // ---- input: TV remote keys, smart display touch -------------------------------------------
+  /** ui-tv-missing-states: a post is loading and nothing is on screen for it yet: "Starting <title>". */
+  function showStarting(media) {
+    const title = media && media.metadata && media.metadata.title;
+    $("startTitle").textContent = title ? `Starting ${title}` : "Starting…";
+    if (kit) kit.cancelRest();
+    show("starting");
+  }
 
-  let lastKey = 0;
-  document.addEventListener("keydown", (e) => {
-    // D-113: held keys repeat and some remotes send a key twice: one skip per press, at most every 0.7 s.
-    if (e.repeat || Date.now() - lastKey < 700) return;
-    lastKey = Date.now();
+  // ---- input: TV remote keys (the kit names them, one per press, at most every 0.7 s), smart display touch ---------
+
+  /** ui-tv-remote-keys: Left/Right step a post; on the post OK and Play/Pause play or pause; on a board OK plays the card. */
+  function onKey(k) {
     if (screen === "end" && endCards.length) {
-      if (e.key === "ArrowRight") { selected = Math.min(selected + 1, endCards.length - 1); drawCards(); e.preventDefault(); }
-      else if (e.key === "ArrowLeft") { selected = Math.max(selected - 1, 0); drawCards(); e.preventDefault(); }
-      else if (e.key === "Enter" || e.key === "Select" || e.key === "Accept") { startThread(endCards[selected]); e.preventDefault(); }
+      if (k === "right") { selected = Math.min(selected + 1, endCards.length - 1); drawCards(); }
+      else if (k === "left") { selected = Math.max(selected - 1, 0); drawCards(); }
+      else if (k === "ok") startThread(endCards[selected]);
     } else if (screen === "caught" && caught && alsoCards.length) {
-      if (e.key === "Enter" || e.key === "Select" || e.key === "Accept") { startThread(alsoCards[0]); e.preventDefault(); }
+      if (k === "ok") startThread(alsoCards[0]);
     } else if (screen === "post") {
-      if (e.key === "ArrowRight") ask("next");
-      else if (e.key === "ArrowLeft") ask("previous");
+      const paused = kit ? kit.isPaused() : false;
+      if (k === "right" || k === "next") ask("next");
+      else if (k === "left" || k === "previous") ask("previous");
+      else if (k === "ok" || k === "playpause" || (k === "play" && paused) || (k === "pause" && !paused)) ask("toggle");
     }
-  });
-  for (const b of document.querySelectorAll("#touch button")) b.addEventListener("click", () => ask(b.dataset.ask));
-  function setPaused(paused) {
-    $("paused").hidden = !paused || document.body.classList.contains("touch");
-    const pp = document.querySelector("#touch .pp");
-    pp.textContent = paused ? "▶" : "❚❚";
-    pp.setAttribute("aria-label", paused ? "Play" : "Pause");
   }
 
   function onMessage(m) {
     if (!m || !m.type) return;
+    if (m.type === "post" || m.type === "caughtUp" || m.type === "end") { if (kit) kit.cancelRest(); }
     if (m.type === "post") renderPost(m);
     else if (m.type === "status") {
+      if (m.speed != null && kit) kit.setSpeed(m.speed);
       if (!post) return;
+      if (m.speed != null) post.speed = m.speed;
+      if (m.total == null) return;
       post.total = m.total;
       meta(post.index, m.total);
       renderBar($("bar"), post.index, m.total);
@@ -387,78 +369,62 @@
     else if (m.type === "end") renderEnd(m);
   }
 
+  // D-113: the TV, not the phone, knows when a post starts and when the last one ends. A new post
+  // clears the old one's highlight and asks the phone for it; the last one finishing (held 2 s by the kit, D-114) asks
+  // for the caught-up screen or the end board.
+  function onItem(id, media) {
+    if (post && post.id !== id) { spans = []; points = []; embeds = []; $("text").replaceChildren(); $("photo").hidden = true; $("thumb").hidden = true; }
+    if (screen === "idle" || screen === "end") showStarting(media);
+    ask("post", { post: id });
+  }
+
   // ---- start -------------------------------------------------------------------------------
 
-  if (PREVIEW) {
-    preview(PREVIEW);
-    return;
-  }
-  context.addCustomMessageListener(NAMESPACE, (event) => {
-    let m = event.data;
-    if (typeof m === "string") { try { m = JSON.parse(m); } catch (e) { return; } }
-    if (event.senderId) phone = event.senderId;
-    onMessage(m);
+  kit = VediKit.start({
+    namespace: NAMESPACE,
+    mediaElement: "audio",
+    onMessage: onMessage,
+    onItem: onItem,
+    onEnded: () => ask("ended"),
+    onLoading: (media) => { if (screen === "idle" || screen === "end") showStarting(media); },
+    onKey: onKey,
+    onPhoneLost: (on) => { $("lost").hidden = !on; },
+    // The phone is gone (or the end board has sat 5 minutes): the waiting screen, ready for the next cast.
+    onRest: () => { post = null; caught = null; starting = null; $("lost").hidden = true; show("idle"); },
+    // Lost contact matters while something is playing or waiting for the next post, not on the idle screen or a board.
+    watching: () => screen === "post" || screen === "caught" || screen === "starting",
+    // A browser with ?preview=: the kit calls this before start() returns, so the page takes the kit here.
+    preview: (state, k) => { kit = k; preview(state); }
   });
-  const Events = cast.framework.events.EventType;
-  player.addEventListener(Events.PAUSE, () => setPaused(true));
-  for (const ev of [Events.PLAY, Events.PLAYING]) player.addEventListener(ev, () => setPaused(false));
-
-  // D-113: the TV, not the phone, knows when a post starts and when the last one ends. A new post
-  // clears the old one's highlight and asks the phone for it; the last one finishing asks for the
-  // caught-up screen or the end board.
-  function onStatus() {
-    const media = player.getMediaInformation();
-    const id = media && media.customData && media.customData.mediaId;
-    if (id && id !== playingId) {
-      playingId = id;
-      endedFor = null;
-      if (post && post.id !== id) { spans = []; points = []; embeds = []; $("text").replaceChildren(); $("photo").hidden = true; $("thumb").hidden = true; }
-      ask("post", { post: id });
-    }
-  }
-  player.addEventListener(Events.PLAYER_LOAD_COMPLETE, onStatus);
-  player.addEventListener(Events.MEDIA_STATUS, (e) => {
-    onStatus();
-    const st = e.mediaStatus;
-    if (st && st.playerState === "IDLE" && st.idleReason === "FINISHED" && endedFor !== playingId) {
-      // D-114: skipping reports the skipped post as finished for a moment before the next one loads.
-      // Only a finish that's still true 2 s later, with the same post, is the end of the playlist.
-      const was = playingId;
-      setTimeout(() => {
-        const idle = player.getPlayerState() === cast.framework.messages.PlayerState.IDLE;
-        if (idle && playingId === was && endedFor !== was) { endedFor = was; ask("ended"); }
-      }, 2000);
-    }
-  });
-  // Touch screens (Nest Hub) get buttons; TVs, whatever their viewport, get the side column and the remote.
-  context.addEventListener(cast.framework.system.EventType.READY, () => {
-    const caps = (context.getDeviceCapabilities && context.getDeviceCapabilities()) || {};
-    const System = cast.framework.system;
-    const touchKey = System.DeviceCapabilities && System.DeviceCapabilities.TOUCH_INPUT_SUPPORTED;
-    const touch = (touchKey && caps[touchKey]) || caps.touch_input_supported || matchMedia("(any-pointer: coarse)").matches;
-    document.body.classList.toggle("touch", !!touch);
-  });
-  const Command = cast.framework.messages.Command;
-  player.setSupportedMediaCommands(Command.ALL_BASIC_MEDIA | Command.QUEUE_NEXT | Command.QUEUE_PREV, true);
-  // Waiting at the live edge is idle time for Cast; keep the page up while the phone is connected.
-  context.start({ disableIdleTimeout: true });
+  requestAnimationFrame(tick);
 
   // ---- preview (a browser, no Cast) ----------------------------------------------------------
 
   function preview(state) {
-    const sentences = (t, list) => { const out = []; let at = 0, ms = 0; for (const s of list) { const f = t.indexOf(s, at); out.push({ start: ms, end: ms + 2600, from: f, to: f + s.length }); at = f + s.length; ms += 2800; } return out; };
-    const params = new URLSearchParams(location.search);
-    if (state === "hub" || params.get("touch") === "1") document.body.classList.add("touch");
-    if (params.get("still") === "1") document.body.classList.add("still");
+    // Each sentence 2.6 s, its words spread evenly over it (the phone sends the voice's own word times).
+    const sentences = (t, list) => {
+      const out = []; let at = 0, ms = 0;
+      for (const s of list) {
+        const f = t.indexOf(s, at);
+        const words = []; const re = /\S+/g; let w; const ws = [];
+        while ((w = re.exec(s))) ws.push({ from: f + w.index, to: f + w.index + w[0].replace(/[.,:;!?]+$/, "").length });
+        ws.forEach((x, i) => words.push({ start: ms + Math.round(2600 * i / ws.length), end: ms + Math.round(2600 * (i + 1) / ws.length), from: x.from, to: Math.max(x.to, x.from + 1) }));
+        out.push({ start: ms, end: ms + 2600, from: f, to: f + s.length, words });
+        at = f + s.length; ms += 2800;
+      }
+      return out;
+    };
+    if (state === "hub") kit.setTouch(true);
     const text = "PBS: I have to go, I have a whole afternoon of hearings. If you file by Wednesday, file by Wednesday. If you feel you can't respond, tell me. DM/KS: Understood. Hearing adjourned.";
     const base = {
       type: "post", headline: "First Circuit rules on mandatory detention for non-criminal aliens", author: "John Hawkinson",
       index: 72, total: 102, postedAt: "1:54 PM", live: true, note: "Court is in recess until 2:15 PM", text,
       sentences: sentences(text, ["PBS: I have to go, I have a whole afternoon of hearings.", "If you file by Wednesday, file by Wednesday.", "If you feel you can't respond, tell me.", "DM/KS: Understood.", "Hearing adjourned."]),
-      behindPosts: 29, behindMinutes: 14, scale: 1,
+      behindPosts: 29, behindMinutes: 14, scale: 1, speed: 1.25,
       glossary: [{ short: "PBS", long: "Judge Patti B. Saris", inPost: true }, { short: "DM", long: "Dan Mitchell", inPost: true }, { short: "KS", long: "Kate Smith", inPost: true },
         { short: "CLR", long: "Cultural Landscape Report" }, { short: "DOI", long: "Dept of Interior" }, { short: "ICE", long: "Immigration and Customs Enforcement" }],
     };
+    if (params.get("underline") === "0") base.underline = false;
     if (params.get("long") === "1") {
       // A long post (the TV scroll test): ten sentences, so a later one needs the text moved up.
       const ss = Array.from({ length: 10 }, (_, i) => `Sentence ${i + 1} of a long courtroom post runs on for a while, so that it wraps across the column.`);
@@ -468,14 +434,15 @@
     const photoText = "Sketch from the courtroom: Gorsuch leaning in during the Solicitor General's rebuttal.";
     const photo = Object.assign({}, base, {
       text: photoText, legend: [], note: null,
-      sentences: [...sentences(photoText, ["Sketch from the courtroom: Gorsuch leaning in during the Solicitor General's rebuttal."]), { start: 2800, end: 11000, say: "Photo: Pencil sketch of the justices on the bench.", embed: true }],
-      images: [{ url: "data:image/svg+xml;utf8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='800' height='600'><rect width='800' height='600' fill='#2c3a40'/><text x='400' y='310' fill='#9A9DA3' font-size='34' text-anchor='middle' font-family='monospace'>courtroom sketch</text></svg>"), alt: "Pencil sketch of the justices on the bench" }],
+      sentences: sentences(photoText, ["Sketch from the courtroom: Gorsuch leaning in during the Solicitor General's rebuttal."]).concat([{ start: 2800, end: 11000, say: "Photo: Pencil sketch of the justices on the bench.", embed: true }]),
+      images: [{ url: "data:image/svg+xml;utf8," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='800' height='600'><rect width='800' height='600' fill='#2c3a40'/><text x='400' y='310' fill='#9EA1A8' font-size='34' text-anchor='middle' font-family='monospace'>courtroom sketch</text></svg>"), alt: "Pencil sketch of the justices on the bench" }],
     });
     const linkText = "The Globe's story on today's ruling is up.";
-    const link = Object.assign({}, base, { text: linkText, sentences: [...sentences(linkText, [linkText]), { start: 2800, end: 6800, say: "A Boston Globe link: Judge orders new hearings for detained immigrants.", embed: true }, { start: 7000, end: 11800, say: "Quoting Chris Geidner: This is the third ruling this month.", embed: true }], legend: [], note: null, link: { title: "Judge orders new hearings for detained immigrants", domain: "bostonglobe.com" }, quote: { author: "Chris Geidner", text: "This is the third ruling this month to reach the same conclusion on the detention policy." } });
+    const link = Object.assign({}, base, { text: linkText, sentences: sentences(linkText, [linkText]).concat([{ start: 2800, end: 6800, say: "A Boston Globe link: Judge orders new hearings for detained immigrants.", embed: true }, { start: 7000, end: 11800, say: "Quoting Chris Geidner: This is the third ruling this month.", embed: true }]), legend: [], note: null, link: { title: "Judge orders new hearings for detained immigrants", domain: "bostonglobe.com" }, quote: { author: "Chris Geidner", text: "This is the third ruling this month to reach the same conclusion on the detention policy." } });
     const summary = Object.assign({}, base, {
       summary: true, legend: [],
-      sentences: [{ start: 0, end: 2600, say: "The judge denied the government's motion to stay her order." }, { start: 2800, end: 5400, say: "Both sides must file briefs by Wednesday on the scope of relief." }, { start: 5600, end: 8200, say: "The hearing adjourned; the clerk's notes followed at 3:46 PM." }, ...sentences(text, ["PBS: I have to go, I have a whole afternoon of hearings."]).map((s) => ({ ...s, start: 8400, end: 11000 }))],
+      sentences: [{ start: 0, end: 2600, say: "The judge denied the government's motion to stay her order." }, { start: 2800, end: 5400, say: "Both sides must file briefs by Wednesday on the scope of relief." }, { start: 5600, end: 8200, say: "The hearing adjourned; the clerk's notes followed at 3:46 PM." }]
+        .concat(sentences(text, ["PBS: I have to go, I have a whole afternoon of hearings."]).map((s) => Object.assign({}, s, { start: 8400, end: 11000, words: s.words.map((w) => Object.assign({}, w, { start: w.start + 8400, end: w.end + 8400 })) }))),
     });
     const end = { type: "end", headline: "First Circuit rules on mandatory detention", posts: 102, note: "Hearing adjourned.", threads: [
       { root: "a", headline: "Judge weighs a halt to the golf course changes", author: "Roger Parloff", posts: 8, status: "LIVE", live: true },
@@ -507,6 +474,10 @@
     else if (state === "quiet") onMessage({ type: "caughtUp", author: "Molly Roberts", headline: "Supreme Court hears arguments on tariff powers", lastPostAtMs: Date.now() - 34 * 60000, live: false,
       latest: "That's it for the morning session. Back after lunch.", latestAt: "12:31 PM", total: 191, also: [] });
     else if (state === "end") onMessage(end);
-    else if (state === "paused") { onMessage(base); setPaused(true); }
+    else if (state === "paused") { onMessage(base); kit.setPaused(true); }
+    else if (state === "voicing") { onMessage(base); kit.setWaiting(true); }
+    else if (state === "starting") showStarting({ metadata: { title: base.headline } });
+    else if (state === "lost") { onMessage(base); kit.setLost(true, 24000); }
+    else if (state === "idle" && !params.get("tv")) kit.setTvName("Living Room TV");
   }
 })();
