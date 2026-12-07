@@ -334,14 +334,24 @@
 
   // ---- input: TV remote keys (the kit names them, one per press, at most every 0.7 s), smart display touch ---------
 
-  /** ui-tv-remote-keys: Left/Right step a post; on the post OK and Play/Pause play or pause; on a board OK plays the card. */
+  /**
+   * ui-tv-remote-keys, update plan T3 (Eric, Dec 6; LT-196): Left and Right step a post on every screen that reads one
+   * (the phone's rule: Previous restarts the post, a second press within a moment goes to the one before); on the post
+   * OK and Play/Pause play or pause, the first press too; on the end board the arrows choose a card and OK plays it.
+   * Waiting at the live edge, Left goes back to the latest post and OK still switches to the other live thread the
+   * screen offers (M-078); Up, Down and Right keep the focus on that button.
+   */
   function onKey(k) {
     if (screen === "end" && endCards.length) {
       if (k === "right") { selected = Math.min(selected + 1, endCards.length - 1); drawCards(); }
       else if (k === "left") { selected = Math.max(selected - 1, 0); drawCards(); }
       else if (k === "ok") startThread(endCards[selected]);
-    } else if (screen === "caught" && caught && alsoCards.length) {
-      if (k === "ok") startThread(alsoCards[0]);
+    } else if (screen === "caught" && caught) {
+      const button = $("alsoCards").firstChild;
+      if (k === "ok" && alsoCards.length) startThread(alsoCards[0]);
+      else if (k === "left" || k === "previous") ask("previous");
+      else if (k === "playpause" || k === "play" || k === "pause") ask("toggle");
+      else if (button && (k === "right" || k === "up" || k === "down" || k === "next")) button.focus();
     } else if (screen === "post") {
       const paused = kit ? kit.isPaused() : false;
       if (k === "right" || k === "next") ask("next");
@@ -388,6 +398,10 @@
     onEnded: () => ask("ended"),
     onLoading: (media) => { if (screen === "idle" || screen === "end") showStarting(media); },
     onKey: onKey,
+    // Update plan T1 (Eric, Dec 6; FAM-82, LT-194): Home on the remote ends the cast, and Back asks first ("Press Back
+    // again to stop casting"); the phone is told the page left and stays paused at the place the TV reached. Nothing is
+    // kept on the TV.
+    stopOnLeave: true,
     onPhoneLost: (on) => { $("lost").hidden = !on; },
     // The phone is gone (or the end board has sat 5 minutes): the waiting screen, ready for the next cast.
     onRest: () => { post = null; caught = null; starting = null; $("lost").hidden = true; show("idle"); },
