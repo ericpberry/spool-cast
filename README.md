@@ -6,4 +6,4 @@ the audio from the phone over the home network. Nothing else is stored or fetche
 
 Fonts: Bricolage Grotesque, Instrument Sans, and IBM Plex Mono, under the SIL Open Font License (texts in kit/fonts/).
 
-Published from the app's source (commit d559b59); changes made here are overwritten.
+Published from the app's source (commit 6b22ad1); changes made here are overwritten.
