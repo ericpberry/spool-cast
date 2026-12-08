@@ -338,6 +338,8 @@
    * ui-tv-remote-keys, update plan T3 (Eric, Dec 6; LT-196): Left and Right step a post on every screen that reads one
    * (the phone's rule: Previous restarts the post, a second press within a moment goes to the one before); on the post
    * OK and Play/Pause play or pause, the first press too; on the end board the arrows choose a card and OK plays it.
+   * A remote's Rewind and Fast forward step a post as Left and Right do (LT-228: the lab recheck, Dec 7, found them
+   * reaching the page and doing nothing; Live Threads steps by post, LT-197, so there is no time to skip).
    * Waiting at the live edge, Left goes back to the latest post and OK still switches to the other live thread the
    * screen offers (M-078); Up, Down and Right keep the focus on that button.
    */
@@ -349,13 +351,13 @@
     } else if (screen === "caught" && caught) {
       const button = $("alsoCards").firstChild;
       if (k === "ok" && alsoCards.length) startThread(alsoCards[0]);
-      else if (k === "left" || k === "previous") ask("previous");
+      else if (k === "left" || k === "previous" || k === "rewind") ask("previous");
       else if (k === "playpause" || k === "play" || k === "pause") ask("toggle");
       else if (button && (k === "right" || k === "up" || k === "down" || k === "next")) button.focus();
     } else if (screen === "post") {
       const paused = kit ? kit.isPaused() : false;
-      if (k === "right" || k === "next") ask("next");
-      else if (k === "left" || k === "previous") ask("previous");
+      if (k === "right" || k === "next" || k === "forward") ask("next");
+      else if (k === "left" || k === "previous" || k === "rewind") ask("previous");
       else if (k === "ok" || k === "playpause" || (k === "play" && paused) || (k === "pause" && !paused)) ask("toggle");
     }
   }
