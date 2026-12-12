@@ -85,6 +85,7 @@
     embeds = embedSpans(m);
     renderBar($("bar"), m.index, m.total);
     show("post");
+    fitSide();
   }
 
   /**
@@ -156,7 +157,13 @@
     cards.replaceChildren();
     if (m.link) {
       const card = el("div", "card link");
-      if (m.link.thumb) { const t = el("img"); t.src = m.link.thumb; t.alt = ""; card.append(t); }
+      if (m.link.thumb) {
+        const t = el("img");
+        t.alt = "";
+        t.onload = t.onerror = fitSide; // the picture takes its room only once it's here
+        t.src = m.link.thumb;
+        card.append(t);
+      }
       card.append(el("div", "t", m.link.title), el("div", "d", m.link.domain));
       cards.append(card);
     }
@@ -170,6 +177,34 @@
     $("note").textContent = m.note ? `“${m.note}”` : "";
     behind(m.behindPosts, m.behindMinutes, m.live);
   }
+
+  /**
+   * Q-352: a full side column shortens the names, never the card or "Where things stand". The last names go first
+   * (the ones this post uses are at the top) and "+N more" stands for them; with room for none, the section goes.
+   * It measures the page, so it runs once the post is shown, and again when something in the column changes size.
+   */
+  function fitSide() {
+    const info = $("info");
+    if (screen !== "post" || info.hidden || isTouch()) return;
+    const names = $("glossary").children; // a dt and a dd each
+    const count = names.length / 2;
+    const full = () => info.scrollHeight > info.clientHeight + 1;
+    const keep = (n) => {
+      for (let i = 0; i < names.length; i++) names[i].hidden = i >= n * 2;
+      $("termsMore").hidden = n >= count;
+      $("termsMore").textContent = n < count ? `+${count - n} more` : "";
+      $("terms").hidden = n < 1;
+    };
+    let shown = count;
+    keep(shown);
+    while (shown > 0 && full()) keep(--shown);
+    // A link and a quote together can still be too tall: the quote's own text gives lines (six at most, style.css).
+    const quote = $("cardsSide").querySelector(".q");
+    if (!quote) return;
+    quote.style.webkitLineClamp = "";
+    for (let lines = 5; lines > 0 && full(); lines--) quote.style.webkitLineClamp = lines;
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitSide());
 
   function behind(posts, minutes, live) {
     const b = $("behind");
@@ -375,6 +410,7 @@
       meta(post.index, m.total);
       renderBar($("bar"), post.index, m.total);
       behind(m.behindPosts, m.behindMinutes, post.live);
+      fitSide();
       touchStatus(post.note, m.behindPosts, m.behindMinutes, post.live);
       if (m.newPosts > 0 && m.behindPosts > 0 && screen === "post") toast(`${m.newPosts} new post${m.newPosts === 1 ? "" : "s"}`);
     } else if (m.type === "caughtUp") renderCaught(m);
