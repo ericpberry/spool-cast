@@ -397,6 +397,15 @@
     }
   }
 
+  /**
+   * C-319 (LT-296): with nothing to read out, a paused post or one heard to its end, Android puts the app to sleep after some
+   * minutes, and only opening it on the phone brings it back. While it reads or waits it stays awake, so then it is the Wi-Fi.
+   */
+  function lostHelp() {
+    const quiet = !!kit && screen === "post" && (kit.isPaused() || (!!kit.player && kit.playerState() === "IDLE"));
+    $("lostHelp").textContent = quiet ? "Open Live Threads on your phone to go on." : "Keep Live Threads open on the same Wi-Fi. It picks up again by itself.";
+  }
+
   function onMessage(m) {
     if (!m || !m.type) return;
     if (m.type === "post" || m.type === "caughtUp" || m.type === "end") { if (kit) kit.cancelRest(); }
@@ -440,7 +449,8 @@
     // again to stop casting"); the phone is told the page left and stays paused at the place the TV reached. Nothing is
     // kept on the TV.
     stopOnLeave: true,
-    onPhoneLost: (on) => { $("lost").hidden = !on; },
+    onPhoneLost: (on) => { lostHelp(); $("lost").hidden = !on; },
+    onPaused: () => lostHelp(),
     // The phone is gone (or the end board has sat 5 minutes): the waiting screen, ready for the next cast.
     onRest: () => { post = null; caught = null; starting = null; $("lost").hidden = true; show("idle"); },
     // Lost contact matters while something is playing or waiting for the next post, not on the idle screen or a board.
