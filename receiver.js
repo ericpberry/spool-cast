@@ -9,7 +9,7 @@
 //   caughtUp at the live edge, waiting for the next post: where things stand, the latest post, another live thread
 //   end      a finished thread, with the listener's live threads to play next
 // and the kit's envelope: hello {v, tvName}, ping and pong both ways. The page asks the phone for "post", "next",
-// "previous", "toggle", "play" (a thread from the end board) and "ended". ES2017 only (old Cast firmware).
+// "previous", "toggle", "play" (a thread from the end page) and "ended". ES2017 only (old Cast firmware).
 (() => {
   const NAMESPACE = "urn:x-cast:app.spool";
   const params = new URLSearchParams(location.search);
@@ -24,15 +24,16 @@
   const now = () => (kit && kit.player ? kit.time() : AT != null ? AT : ((Date.now() / 1000) % 12));
 
   let post = null;     // the last post message
-  let spans = [];      // the kit's sentence spans for the post: [{ el, start, end, words }]
   let points = [];     // [{ el, start, end }] for the catch-up summary
   let firstSourced = 0;
-  let endCards = [];
-  let selected = 0;
   let screen = "idle";
   let embeds = [];     // [{ el, start, end }]: the card or photo a sentence reads from (D-134)
   let alsoCards = [];  // the live thread the caught-up screen offers (D-134)
   const isTouch = () => document.body.classList.contains("touch");
+  // The kit's pages (FAM-236 to FAM-238, LT-324): the words being read, the end with what is on now, the waiting page.
+  const read = VediKit.reader("text", { all: true });
+  const end = VediKit.endPage("endBox", { onPlay: (t) => showVoicing(t), onBack: () => { starting = null; showEnd(); } });
+  VediKit.waitingPage("idle", { app: "Live Threads" });
   /** The phone's reduced-motion setting (D-132): the page keeps still too. */
   const still = (m) => { if (m && m.reducedMotion != null) document.body.classList.toggle("still", !!m.reducedMotion); };
 
@@ -49,6 +50,7 @@
     const playing = kit && kit.playingId();
     if (playing && m.id && m.id !== playing) return; // a late message for a post that's no longer playing (D-113)
     starting = null;
+    end.arrived();
     post = m;
     still(m);
     document.documentElement.style.setProperty("--scale", m.scale || 1);
@@ -57,15 +59,10 @@
     $("live").hidden = !m.live;
     if (kit) kit.setSpeed(m.speed);
 
-    // The text: one span per sentence voiced from it, a span per word in it (ui-highlight-word-underline).
-    const text = m.text || "";
+    // The text: as many of its sentences as there is room for, the spoken one large (the kit's reader).
     const sourced = (m.sentences || []).filter((s) => s.from != null && s.to != null);
-    const built = VediKit.spokenText(text, sourced);
-    spans = built.spans;
-    $("text").replaceChildren(built.el);
-    $("text").classList.toggle("small", text.length > 420);
-    // The phone's switch "Underline the spoken word" (on unless it says off); off, a line under the sentence.
-    $("text").classList.toggle("vk-word-mode", m.underline !== false);
+    read.set(m.text || "", m.sentences || []);
+    read.wordMode(m.underline !== false); // the phone's switch "Underline the spoken word" (on unless it says off)
 
     // The catch-up summary: the spoken sentences before the post's own.
     firstSourced = sourced.length ? Math.min.apply(null, sourced.map((s) => s.start)) : Infinity;
@@ -85,7 +82,7 @@
     embeds = embedSpans(m);
     renderBar($("bar"), m.index, m.total);
     show("post");
-    fitSide();
+    sideOn();
   }
 
   /**
@@ -179,6 +176,20 @@
   }
 
   /**
+   * The side column is there for a photo, a link, a quote or the thread's names (Eric, Dec 27: 5); without it the words have
+   * the whole width, and where things stand is one line over the bar (LT-324). A touch display has its own line.
+   */
+  function sideOn() {
+    const on = !$("photo").hidden || $("glossary").children.length > 0 || $("cardsSide").children.length > 0;
+    VediKit.side("side", on);
+    $("under").hidden = on || isTouch() || $("stand").hidden;
+    $("underNote").textContent = $("note").textContent;
+    $("underBehind").textContent = $("behind").textContent;
+    $("underBehind").className = $("behind").className;
+    fitSide();
+  }
+
+  /**
    * Q-352: a full side column shortens the names, never the card or "Where things stand". The last names go first
    * (the ones this post uses are at the top) and "+N more" stands for them; with room for none, the section goes.
    * It measures the page, so it runs once the post is shown, and again when something in the column changes size.
@@ -237,17 +248,9 @@
       $("summary").hidden = !inSummary;
       $("content").hidden = inSummary;
       for (const p of points) { p.el.classList.toggle("now", ms >= p.start && ms < p.end + 200); p.el.classList.toggle("said", ms >= p.end + 200); }
-      const current = VediKit.markSpoken(spans, ms);
+      if (!inSummary) read.draw(ms, ($("audio").duration || 0) * 1000);
       for (const e of embeds) e.el.classList.remove("now");
       for (const e of embeds) if (ms >= e.start && ms < e.end + 200) e.el.classList.add("now");
-      if (current) {
-        const box = $("text");
-        const inner = box.firstChild;
-        // By whole lines, so the top line is never cut in half under the byline (the Lab TV, run 2026-11-22-rc).
-        const lh = parseFloat(getComputedStyle(box).lineHeight) || 1;
-        const shift = lh * Math.max(0, Math.floor((current.el.offsetTop - box.clientHeight * 0.3) / lh));
-        if (inner) inner.style.transform = `translateY(${-shift}px)`;
-      }
     }
     requestAnimationFrame(tick);
   }
@@ -299,64 +302,55 @@
   }
   setInterval(updateCaught, 30000);
 
+  /** The end of a thread: the kit's page (FAM-237), with up to three of the listener's other threads to play next. */
+  let ended = null;
   function renderEnd(m) {
-    $("endHead").textContent = ["End of thread", m.headline, m.note ? `“${m.note}”` : null].filter(Boolean).join(" · ");
-    endCards = m.threads || [];
-    selected = 0;
+    ended = m;
     still(m);
-    // The copy board (D-132): the cards can be quiet threads too, so "On now" (D-156: no app name in sentences); touch screens are tapped.
-    $("endSub").textContent = !endCards.length ? `${m.posts} posts · pick another thread on your phone`
-      : isTouch() ? "On now · Tap one to play" : "On now · press OK to play, or choose on your phone";
     starting = null;
+    showEnd();
+  }
+  function showEnd() {
+    const m = ended, threads = m.threads || [];
+    const posts = `${m.posts} post${m.posts === 1 ? "" : "s"}`;
     show("end");
-    drawCards(); // focuses the selected card (D-116)
-    // ui-tv-end: the board's words stay, but a still screen doesn't sit on the TV for hours: idle after 5 minutes.
+    end.draw({
+      label: "End of thread", title: m.headline,
+      line: [m.note ? `“${m.note}”` : null, posts, threads.length ? null : "pick another thread on your phone"].filter(Boolean).join(" · "),
+      // "On now" is for a live one (D-156: no app name in sentences); quiet and ended threads alone are more to hear.
+      nextLabel: threads.some((t) => t.live) ? "On now" : "More threads",
+      next: threads.map((t) => ({ id: t.root, title: t.headline, line: `${t.author} · ${t.posts} post${t.posts === 1 ? "" : "s"}`, status: t.live ? null : t.status.toUpperCase(), live: t.live, author: t.author })),
+    });
+    // ui-tv-end: a still screen doesn't sit on the TV for hours: idle after 5 minutes.
     if (kit) kit.restAfter("end");
   }
+
   /**
-   * D-115: OK (or a tap) on the end board. The phone has to load the thread and voice its first post
-   * before the TV has anything to play, which takes a few seconds, so the page shows that at once and
-   * ignores more presses; if nothing comes in 30 s it goes back to the board.
+   * D-115: OK (or a tap) on a thread to play next. The phone has to load it and voice its first post before the TV has
+   * anything to play, which takes a few seconds, so the page shows that at once and ignores more presses; if nothing comes
+   * in 30 s it goes back to where it was (the kit's end page does that by itself).
    */
   let starting = null;
-  function startThread(t) {
-    if (starting) return;
-    starting = t.root;
-    const from = screen;
-    const was = caught;
+  function showVoicing(t) {
+    starting = t.id;
     if (kit) kit.cancelRest();
     $("caughtLabel").textContent = "Starting";
-    $("caughtTitle").textContent = t.headline;
+    $("caughtTitle").textContent = t.title;
     $("caughtText").textContent = `${t.author} · voicing the first post…`;
     $("caughtLive").hidden = !t.live;
     $("caughtMore").hidden = true;
     $("caughtBar").hidden = true;
     caught = null;
     show("caught");
-    ask("play", { root: t.root });
-    clearTimeout(startThread.timer);
-    startThread.timer = setTimeout(() => {
-      if (!starting || screen !== "caught") return;
-      starting = null;
-      if (from === "caught" && was) renderCaught(was);
-      else { show("end"); drawCards(); if (kit) kit.restAfter("end"); }
-    }, 30000);
+    ask("play", { root: t.id });
   }
-
-  function drawCards() {
-    const box = $("cards");
-    box.replaceChildren();
-    // D-116: real buttons with the selected one focused, so the remote's OK presses it (a page with
-    // nothing focusable spent the first press on finding focus).
-    endCards.forEach((t, i) => {
-      const c = el("button", "tc" + (i === selected ? " sel" : ""));
-      c.type = "button";
-      c.addEventListener("focus", () => { if (selected !== i) { selected = i; Array.prototype.forEach.call(box.children, (b, j) => b.classList.toggle("sel", j === i)); } });
-      c.append(el("div", "s" + (t.live ? " islive" : ""), t.live ? "● LIVE" : t.status.toUpperCase()), el("div", "t", t.headline), el("div", "w", `${t.author} · ${t.posts} posts`));
-      c.addEventListener("click", () => startThread(t));
-      box.append(c);
-    });
-    if ((screen === "end" || !$("end").hidden) && box.children[selected]) box.children[selected].focus();
+  /** The other live thread the caught-up screen offers. */
+  function startThread(t) {
+    if (starting) return;
+    const was = caught;
+    showVoicing({ id: t.root, title: t.headline, author: t.author, live: t.live });
+    clearTimeout(startThread.timer);
+    startThread.timer = setTimeout(() => { if (starting === t.root && screen === "caught" && was) renderCaught(was); }, 30000);
   }
 
   /** ui-tv-missing-states: a post is loading and nothing is on screen for it yet: "Starting <title>". */
@@ -372,18 +366,15 @@
   /**
    * ui-tv-remote-keys, update plan T3 (Eric, Dec 6; LT-196): Left and Right step a post on every screen that reads one
    * (the phone's rule: Previous restarts the post, a second press within a moment goes to the one before); on the post
-   * OK and Play/Pause play or pause, the first press too; on the end board the arrows choose a card and OK plays it.
+   * OK and Play/Pause play or pause, the first press too; on the end page the arrows choose a card and OK plays it.
    * A remote's Rewind and Fast forward step a post as Left and Right do (LT-228: the lab recheck, Dec 7, found them
    * reaching the page and doing nothing; Live Threads steps by post, LT-197, so there is no time to skip).
    * Waiting at the live edge, Left goes back to the latest post and OK still switches to the other live thread the
    * screen offers (M-078); Up, Down and Right keep the focus on that button.
    */
   function onKey(k) {
-    if (screen === "end" && endCards.length) {
-      if (k === "right") { selected = Math.min(selected + 1, endCards.length - 1); drawCards(); }
-      else if (k === "left") { selected = Math.max(selected - 1, 0); drawCards(); }
-      else if (k === "ok") startThread(endCards[selected]);
-    } else if (screen === "caught" && caught) {
+    if (screen === "end") end.key(k);
+    else if (screen === "caught" && caught) {
       const button = $("alsoCards").firstChild;
       if (k === "ok" && alsoCards.length) startThread(alsoCards[0]);
       else if (k === "left" || k === "previous" || k === "rewind") ask("previous");
@@ -419,7 +410,7 @@
       meta(post.index, m.total);
       renderBar($("bar"), post.index, m.total);
       behind(m.behindPosts, m.behindMinutes, post.live);
-      fitSide();
+      sideOn();
       touchStatus(post.note, m.behindPosts, m.behindMinutes, post.live);
       if (m.newPosts > 0 && m.behindPosts > 0 && screen === "post") toast(`${m.newPosts} new post${m.newPosts === 1 ? "" : "s"}`);
     } else if (m.type === "caughtUp") renderCaught(m);
@@ -428,9 +419,9 @@
 
   // D-113: the TV, not the phone, knows when a post starts and when the last one ends. A new post
   // clears the old one's highlight and asks the phone for it; the last one finishing (held 2 s by the kit, D-114) asks
-  // for the caught-up screen or the end board.
+  // for the caught-up screen or the end page.
   function onItem(id, media) {
-    if (post && post.id !== id) { spans = []; points = []; embeds = []; $("text").replaceChildren(); $("photo").hidden = true; $("thumb").hidden = true; }
+    if (post && post.id !== id) { read.clear(); points = []; embeds = []; $("photo").hidden = true; $("thumb").hidden = true; }
     if (screen === "idle" || screen === "end") showStarting(media);
     ask("post", { post: id });
   }
@@ -451,7 +442,7 @@
     stopOnLeave: true,
     onPhoneLost: (on) => { lostHelp(); $("lost").hidden = !on; },
     onPaused: () => lostHelp(),
-    // The phone is gone (or the end board has sat 5 minutes): the waiting screen, ready for the next cast.
+    // The phone is gone (or the end page has sat 5 minutes): the waiting screen, ready for the next cast.
     onRest: () => { post = null; caught = null; starting = null; $("lost").hidden = true; show("idle"); },
     // Lost contact matters while something is playing or waiting for the next post, not on the idle screen or a board.
     watching: () => screen === "post" || screen === "caught" || screen === "starting",
@@ -487,11 +478,20 @@
         { short: "CLR", long: "Cultural Landscape Report" }, { short: "DOI", long: "Dept of Interior" }, { short: "ICE", long: "Immigration and Customs Enforcement" }],
     };
     if (params.get("underline") === "0") base.underline = false;
+    if (params.get("scale")) base.scale = Number(params.get("scale")); // the TV text size: 0.85, 1 or 1.2
     if (params.get("long") === "1") {
       // A long post (the TV scroll test): ten sentences, so a later one needs the text moved up.
       const ss = Array.from({ length: 10 }, (_, i) => `Sentence ${i + 1} of a long courtroom post runs on for a while, so that it wraps across the column.`);
       const t = ss.join(" ");
       Object.assign(base, { text: t, sentences: sentences(t, ss) });
+    }
+    if (params.get("long") === "2") {
+      // One sentence longer than the room at the smallest size: it moves up by whole lines as it is read.
+      const t = "The clerk reads the whole list of exhibits into the record, " + Array.from({ length: 24 }, (_, i) => `exhibit ${i + 1} with its pages and its date`).join(", ") + ".";
+      const one = sentences(t, [t]);
+      one[0].words.forEach((w, i, all) => { w.start = Math.round(24000 * i / all.length); w.end = Math.round(24000 * (i + 1) / all.length); });
+      one[0].end = 24000;
+      Object.assign(base, { text: t, sentences: one });
     }
     const photoText = "Sketch from the courtroom: Gorsuch leaning in during the Solicitor General's rebuttal.";
     const photo = Object.assign({}, base, {

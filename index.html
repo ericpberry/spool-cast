@@ -33,9 +33,9 @@
   <audio id="audio"></audio>
 
   <div id="stage">
-  <main id="idle" class="screen idle">
-    <img class="wordmark-big" src="wordmark.svg" alt="Live Threads">
-    <p class="hint">Ready to play from Live Threads on your phone</p>
+  <!-- The waiting page's line and bar are the kit's (waitingPage). -->
+  <main id="idle" class="screen">
+    <img class="vk-wordmark" src="wordmark.svg" alt="Live Threads">
     <div class="vk-foot"><span class="vk-tv"></span><span>No history is kept on this TV</span></div>
   </main>
 
@@ -58,7 +58,7 @@
           <ul id="points"></ul>
         </div>
         <div id="content" class="content">
-          <article id="text" class="text vk-text vk-word-mode"></article>
+          <article id="text"></article>
         </div>
       </section>
       <!-- D-134: touch displays have no side column; the photo and one status line sit under the text. -->
@@ -66,6 +66,8 @@
         <img id="thumb" class="thumb" alt="" hidden>
         <p id="touchStatus" class="tstatus"></p>
       </div>
+      <!-- Without the side column (5): the quoted status and how far behind live, in one line over the bar. -->
+      <p id="under" class="under" hidden><span id="underNote"></span><span id="underBehind" class="behind"></span></p>
       <div id="bar" class="bar"></div>
     </section>
     <!-- D-117: the side column holds the post's photo when it has one, else what's secondary:
@@ -127,13 +129,10 @@
     <div id="caughtBar" class="bar"></div>
   </main>
 
-  <main id="end" class="screen board" hidden>
+  <!-- The end of a thread, with what is on now: the kit's page (endPage). -->
+  <main id="end" class="screen board vk-glow" hidden>
     <header class="top"><img class="wordmark" src="wordmark.svg" alt="Live Threads"></header>
-    <section class="head">
-      <h1 id="endHead"></h1>
-      <p id="endSub" class="meta"></p>
-    </section>
-    <div id="cards" class="cards"></div>
+    <div id="endBox"></div>
   </main>
 
   <!-- ui-tv-missing-states: the phone's first post is on its way (the media's title from the LOAD). -->

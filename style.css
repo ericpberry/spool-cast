@@ -13,6 +13,8 @@
   --on-accent: #111317;
   /* A card being read: coral's soft tint (brand-studio tokens.mjs, spool dark). */
   --soft: #3D211D;
+  /* The kit's reader (FAM-236): a post's words in the family's text face, the sentence being said on the coral tone. */
+  --read-font: var(--body); --spoken: var(--highlight);
   /* The smallest text on the page, readable from 10 feet (the family's floor). It follows the TV text size. */
   --min: calc(18px * var(--scale));
 }
@@ -21,37 +23,26 @@ audio { display: none; }
 /* The family section title (B-18) at TV size: Instrument Sans 600, grey capitals, 0.1em tracking. */
 .label { margin: 0; font: 600 calc(15px * var(--scale))/1 var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--secondary); }
 
-/* Idle */
-/* The Cast template (proposal section 8): the dark page with a faint glow in the app colour, the full wordmark. */
-.idle { display: grid; place-content: center; justify-items: center; gap: 16px;
-  background: radial-gradient(ellipse 60% 55% at 50% 46%, rgba(255, 115, 96, .10), rgba(255, 115, 96, 0) 70%), var(--ground); }
-.wordmark-big { height: 65px; }
-.hint { margin: 0; font-size: calc(18px * var(--scale)); color: var(--secondary); }
-
 /* Post: the main column and the side column (D-117) */
 .post { display: grid; grid-template-columns: minmax(0, 1fr) 34%; }
+/* Without the side column the words have the whole width (kit.js side). */
+.post.vk-alone { grid-template-columns: minmax(0, 1fr); }
+.post.vk-alone .main { padding-right: 58px; }
 .main { padding: 30px 34px 24px 58px; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; gap: 14px; min-width: 0; min-height: 0; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 19px; }
 .wordmark { height: 23px; }
 /* The speed corner (ui-speed-tv-page) sits at the top right of the text, before LIVE. */
 .tright { display: inline-flex; align-items: center; gap: 14px; }
 /* The live rule (D-158): LIVE is always the word with its dot; the pill is coral, its words the page colour. */
-.live { display: inline-flex; align-items: center; gap: 5px; font: 600 calc(15px * var(--scale))/1 var(--body); letter-spacing: .08em; color: var(--on-accent); background: var(--live); padding: 5px 10px; border-radius: 99px; }
-.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); }
+.top .live { display: inline-flex; align-items: center; gap: 5px; font: 600 calc(15px * var(--scale))/1 var(--body); letter-spacing: .08em; color: var(--on-accent); background: var(--live); padding: 5px 10px; border-radius: 99px; }
+.top .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); }
 .head h1 { margin: 0; font: 700 calc(19.5px * var(--scale))/1.2 var(--display); color: var(--tertiary); text-wrap: balance; }
 .meta { margin: 6px 0 0; font: 400 var(--min)/1.3 var(--mono); color: var(--secondary); }
 .note { margin: 0; font-size: var(--min); line-height: 1.4; color: var(--ink); }
 
-.body { position: relative; overflow: hidden; min-height: 0; }
-.content { height: 100%; }
-.text { font: 600 calc(28px * var(--scale))/1.42 var(--body); overflow: hidden; height: 100%; }
-.text .inner { transition: transform .5s ease; }
-.text .s { color: var(--upcoming); transition: color .25s ease, background-color .25s ease; border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-.text .s.said { color: var(--ink); }
-/* The sentence being said: the coral tone; the word being said is underlined by the kit (ui-highlight-word-underline). */
-.text .s.now { color: var(--ink); background: var(--highlight); }
-.text .plain { color: var(--upcoming); }
-.text.small { font-size: calc(22.5px * var(--scale)); }
+.body { position: relative; min-height: 0; display: flex; flex-direction: column; }
+.content { flex: 1; min-height: 0; display: flex; }
+.content[hidden] { display: none; }
 
 /* The side column (D-117) */
 .side { background: var(--surface); border-left: 1px solid var(--rule); padding: 30px 29px 24px 25px; min-width: 0; min-height: 0; overflow: hidden;
@@ -92,6 +83,11 @@ audio { display: none; }
 .summary li.now { color: var(--ink); background: var(--highlight); border-radius: 3px; }
 .summary li.now::marker { color: var(--accent); }
 
+/* Where things stand without the side column (LT-324): the quoted status at the start, how far behind at the end. */
+.under { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; margin: 0; font: 400 var(--min)/1.35 var(--body); color: var(--secondary); }
+.under[hidden] { display: none; }
+.under #underNote { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.under .behind { flex: none; }
 .bar { display: flex; gap: 3.4px; height: 9px; align-items: end; }
 .bar i { flex: 1; background: var(--rule); border-radius: 2px; height: 60%; }
 .bar i.p { background: var(--upcoming); }
@@ -121,9 +117,10 @@ body.touch.vk-paused-held .post .bar { margin-left: 0; }
 .alsoCards { display: grid; gap: 9px; }
 .hint2 { margin: 0; font-size: var(--min); color: var(--secondary); line-height: 1.3; }
 
-/* End board */
-.board { padding: 30px 58px; display: grid; grid-template-rows: auto auto 1fr; gap: 22px; }
-.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 23px; align-content: start; }
+/* The end (the kit's endPage) */
+.board { padding: 30px 58px; display: flex; flex-direction: column; }
+
+/* The other live thread on the caught-up screen. */
 /* B-16: where the remote is, a ring in the app colour (3 of 540) with a gap in the page colour (2 of 540). */
 .tc { background: var(--surface); border-radius: 11px; padding: 16px 14px; display: grid; gap: 9px; min-width: 0; outline: 3px solid transparent; outline-offset: 2px; transition: outline-color .2s ease;
   border: 0; color: inherit; font: inherit; text-align: left; align-content: start; cursor: pointer; }
@@ -131,8 +128,6 @@ body.touch.vk-paused-held .post .bar { margin-left: 0; }
 .tc .s { font: 600 var(--min)/1 var(--body); letter-spacing: .06em; color: var(--secondary); }
 .tc .s.islive { color: var(--live); }
 .tc .t { font: 700 var(--min)/1.2 var(--display); }
-.tc .w { font-size: var(--min); color: var(--secondary); }
-.board .empty { margin: 0; font-size: var(--min); color: var(--secondary); }
 
 /* The message screens (the kit's): Live Threads' words, the spinner in coral. */
 .vk-msg { z-index: 2; }
@@ -141,9 +136,7 @@ body.touch.vk-paused-held .post .bar { margin-left: 0; }
    viewport: TVs can report one as small as 960x540 (D-113). The stage is 1024 x 600 here (1vh was 6 px). */
 body.touch .post { grid-template-columns: minmax(0, 1fr); }
 body.touch .side { display: none !important; }
-body.touch .main { padding: 24px 51px 120px; gap: 12px; }
-body.touch .text { font-size: calc(36px * var(--scale)); }
-body.touch .text.small { font-size: calc(29px * var(--scale)); }
+body.touch .main { padding: 24px 51px 136px; gap: 12px; }
 /* D-134: the photo as a thumbnail and one status line, under the text. */
 body.touch .touchExtra { display: flex; align-items: center; gap: 24.5px; min-height: 0; }
 /* D-135: set by the script, not with :has(), which older Cast firmware doesn't support. */
@@ -153,8 +146,8 @@ body.touch .touchExtra.empty { display: none; }
 .tstatus { margin: 0; font: 600 var(--min)/1.35 var(--body); color: var(--secondary); }
 .tstatus.behindlive { color: var(--live); }
 .tstatus.edge { color: var(--accent); }
-body.touch .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.touch .board { padding: 24px 51px; }
 body.touch .caught { padding: 24px 51px; gap: 20px; }
 
 /* Reduced motion: the phone's setting (D-132, sent with each message) or the TV's own (the kit stills the rest). */
-@media (prefers-reduced-motion: reduce) { .text .inner, .text .s, .card, .photo img, .thumb { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .card, .photo img, .thumb { transition: none; animation: none; } }
